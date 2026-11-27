@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Monopoly Deal (pass and play)</title>
+<style>
+:root{--bg:#e9e4d6;--fg:#1c1c1a;--card:#fffdf7;--line:#b9b19b;--acc:#b3261e;--log:#f6f2e7;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10261f;--fg:#efeadb;--card:#25302b;--line:#4a5b53;--log:#183228}}
+:root[data-theme="dark"]{--bg:#10261f;--fg:#efeadb;--card:#25302b;--line:#4a5b53;--log:#183228}
+html,body{background:var(--bg)}
+body{margin:0;color:var(--fg);font:14px/1.35 Georgia,"Times New Roman",serif}
+main{max-width:1000px;margin:0 auto;padding:10px}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+h1{font-size:22px;margin:4px 0;letter-spacing:.5px}
+h4{margin:10px 0 4px;font-size:13px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}
+.set{border:1px solid var(--line);border-radius:6px;padding:4px;display:flex;flex-direction:column;gap:3px;background:var(--log)}
+.set small{font-size:11px}
+.cd{width:78px;min-height:94px;background:var(--card);border:1px solid var(--line);border-radius:6px;overflow:hidden;display:flex;flex-direction:column;font-size:11px;cursor:pointer}
+.cd i{height:26px;display:block}
+.cd b{padding:3px 4px;flex:1;font-weight:700}
+.cd u{text-decoration:none;padding:0 4px 3px;text-align:right}
+#hand .cd:hover{transform:translateY(-5px)}
+#log{height:92px;overflow:auto;font-size:12px;border:1px solid var(--line);border-radius:6px;padding:4px 8px;margin:10px 0;background:var(--log)}
+button{font:inherit;padding:8px 12px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+button.p{background:var(--acc);color:#fff;border-color:var(--acc)}
+button:disabled{opacity:.4}
+input,select{font:inherit;padding:7px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
+small{opacity:.8}
+#m{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;z-index:9;padding:16px}
+#m[hidden]{display:none}
+.mb{background:var(--card);border-radius:10px;padding:16px;max-width:460px;width:100%;max-height:80vh;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.mb h3{margin:0}
+.chip{border:1px solid var(--line);border-radius:14px;padding:4px 9px;cursor:pointer;display:inline-block;margin:2px}
+.chip.on{background:var(--acc);color:#fff}
+details{font-size:12px;margin-top:8px}
+</style></head><body><main>
+<header><h1>Monopoly Deal</h1><div><span id="info"></span> <button onclick="menu()">Menu</button></div></header>
+<div id="opp"></div>
+<div id="log"></div>
+<div id="me"></div>
+<div style="display:flex;justify-content:space-between;align-items:center"><h4>Your hand</h4><button id="end" class="p">End turn</button></div>
+<div id="hand" class="row"></div>
+<details><summary>Rules in brief</summary>
+<p>Be first to own 3 complete property sets of different colors. Each turn: draw 2 (5 if your hand is empty), play up to 3 cards, then discard down to 7. Money and action cards can go in your bank; properties go on the table. Rent and payments give no change. Wild properties can be moved between sets for free by clicking them on the table. Houses and hotels need a complete set (not Railroad or Utility); a hotel needs a house. Just Say No cancels an action, and can itself be canceled. Double the Rent uses a second play. If a set is broken up, its buildings drop into that player’s bank.</p></details>
+<div id="m" hidden></div>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const shuf=a=>{for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const C={br:['Brown','#8b5a2b',1,[1,2]],lb:['Light blue','#8fd3f4',1,[1,2,3]],pk:['Pink','#e84a9c',2,[1,2,4]],or:['Orange','#f28c28',2,[1,3,5]],rd:['Red','#d62828',3,[2,3,6]],yl:['Yellow','#f5d90a',3,[2,4,6]],gr:['Green','#1f9d55',4,[2,4,7]],db:['Dark blue','#1b4fa8',4,[3,8]],rr:['Railroad','#444',2,[1,2,3,4]],ut:['Utility','#9aa0a6',2,[1,2]]};
+const KEYS=Object.keys(C);
+let G,ME=0,gid=0,pending=null,over=false,inGame=false,hide=false,multi=false;
+const sz=k=>C[k][3].length;
+const full=s=>s.cards.length>=sz(s.c);
+const rentOf=s=>C[s.c][3][Math.min(s.cards.length,sz(s.c))-1]+s.b.reduce((a,x)=>a+(x.a=='house'?3:4),0);
+const lab=c=>c.t=='w'?(c.cs.length>2?'Wild (any)':'Wild '+C[c.cs[0]][0]+'/'+C[c.cs[1]][0]):c.t=='r'?(c.cs.length>2?'Rent (any)':'Rent '+C[c.cs[0]][0]+'/'+C[c.cs[1]][0]):c.n;
+let uid=0;
+function build(){const D=[];const mk=(o,n=1)=>{for(let i=0;i<n;i++)D.push({id:++uid,...o})};
+[[1,6],[2,5],[3,3],[4,3],[5,2],[10,1]].forEach(([v,n])=>mk({t:'m',n:'$'+v+'M',v},n));
+KEYS.forEach(k=>mk({t:'p',n:C[k][0],c:k,v:C[k][2]},sz(k)));
+[['pk','or',2,2],['lb','br',1,1],['rd','yl',3,2],['lb','rr',4,1],['gr','rr',4,1],['gr','db',4,1],['ut','rr',2,1]].forEach(([a,b,v,n])=>mk({t:'w',cs:[a,b],c:a,v},n));
+mk({t:'w',cs:KEYS,c:'br',v:0},2);
+[['Deal Breaker','brk',5,2],['Just Say No','jsn',4,3],['Sly Deal','sly',3,3],['Forced Deal','fd',3,3],['Debt Collector','debt',3,3],['It’s My Birthday','bd',2,3],['Pass Go','go',1,10],['Double the Rent','dbl',1,2],['House','house',3,3],['Hotel','hotel',4,2]].forEach(([n,a,v,k])=>mk({t:'a',n,a,v},k));
+[['br','lb'],['pk','or'],['rd','yl'],['gr','db'],['rr','ut']].forEach(c=>mk({t:'r',cs:c,v:1},2));
+mk({t:'r',cs:KEYS,v:3},3);return D}
+const ALL=build(),BY={};ALL.forEach(c=>BY[c.id]=c);
+const nm=p=>G.p[p].name;
+const ops=p=>G.p.map((_,i)=>i).filter(i=>i!=p);
+function log(p,m){G.log.push(nm(p)+' '+m);render()}
+function draw(p,n){for(let i=0;i<n;i++){if(!G.deck.length){G.deck=shuf(G.disc);G.disc=[]}if(G.deck.length)G.p[p].hand.push(G.deck.pop())}}
+function addProp(p,c,k){c.c=k;const P=G.p[p];let s=P.sets.find(s=>s.c==k&&!full(s));if(!s){s={c:k,cards:[],b:[]};P.sets.push(s)}s.cards.push(c)}
+function clean(p){const P=G.p[p];P.sets=P.sets.filter(s=>{if(s.cards.length&&(full(s)||!s.b.length))return true;P.bank.push(...s.b);s.b=[];return s.cards.length>0})}
+function strip(p,c){const P=G.p[p];let i=P.bank.indexOf(c);if(i>=0)P.bank.splice(i,1);else for(const s of P.sets){i=s.cards.indexOf(c);if(i>=0){s.cards.splice(i,1);break}i=s.b.indexOf(c);if(i>=0){s.b.splice(i,1);break}}clean(p)}
+function transfer(f,t,cs){cs.forEach(c=>{strip(f,c);if(c.t=='p'||c.t=='w')addProp(t,c,c.c);else G.p[t].bank.push(c)})}
+const winner=p=>new Set(G.p[p].sets.filter(full).map(s=>s.c)).size>=3;
+const wealth=p=>G.p[p].bank.reduce((a,c)=>a+c.v,0)+G.p[p].sets.reduce((a,s)=>a+s.cards.reduce((x,c)=>x+c.v,0),0);
+function check(){for(let p=0;p<G.p.length;p++)if(winner(p)){over=true;G.win=p;render();return true}return false}
+function showWin(){box(esc(nm(G.win))+' wins the game!','<button class="p" onclick="menu()">Back to menu</button>')}
+function box(t,h){$('#m').innerHTML='<div class="mb"><h3>'+t+'</h3>'+(h||'')+'</div>';$('#m').hidden=false}
+function chooseUI(t,ls){return new Promise(r=>{const d=document.createElement('div');d.className='mb';const h=document.createElement('h3');h.textContent=t;d.append(h);[...ls,'Cancel'].forEach((l,i)=>{const b=document.createElement('button');b.textContent=l;b.onclick=()=>{$('#m').hidden=true;r(i<ls.length?i:-1)};d.append(b)});$('#m').replaceChildren(d);$('#m').hidden=false})}
+function payUI(amt,items){return new Promise(res=>{const sel=new Set();const d=document.createElement('div');d.className='mb';const h=document.createElement('h3'),w=document.createElement('div'),b=document.createElement('button');b.className='p';b.textContent='Pay';
+const upd=()=>{const t=[...sel].reduce((a,c)=>a+c.v,0);h.textContent='Pay $'+amt+'M (selected $'+t+'M). No change is given.';b.disabled=!(t>=amt||sel.size==items.length)};
+items.forEach(c=>{const s=document.createElement('span');s.className='chip';s.textContent=lab(c)+' $'+c.v+'M';s.onclick=()=>{sel.has(c)?sel.delete(c):sel.add(c);s.classList.toggle('on');upd()};w.append(s)});
+b.onclick=()=>{$('#m').hidden=true;res([...sel])};d.append(h,w,b);$('#m').replaceChildren(d);$('#m').hidden=false;upd()})}
+function handoff(p){if(!multi||(ME==p&&!hide))return Promise.resolve();return new Promise(r=>{hide=true;render();box('Pass the device to '+esc(nm(p)),'<p>Only '+esc(nm(p))+' should look at the screen from here.</p><button class="p" id="hb">I’m '+esc(nm(p))+', show my cards</button>');$('#hb').onclick=()=>{ME=p;hide=false;$('#m').hidden=true;render();r()}})}
+async function ask(p,t,opts){if(G.p[p].kind=='ai'){let b=0;opts.forEach((o,i)=>{if((o.s||0)>(opts[b].s||0))b=i});return b}
+await handoff(p);return chooseUI(t,opts.map(o=>o.l))}
+const payItems=p=>{const P=G.p[p];return[...P.bank,...P.sets.flatMap(s=>[...s.cards,...s.b])]};
+function aiPay(p,amt){const w=c=>c.v+(c.t=='p'||c.t=='w'?3:0);const it=payItems(p).sort((a,b)=>w(a)-w(b));
+let s=[],t=0;for(const c of it){if(t>=amt)break;s.push(c);t+=c.v}
+for(const c of[...s]){if(t-c.v>=amt){s.splice(s.indexOf(c),1);t-=c.v}}return s}
+async function pickPay(p,amt){if(G.p[p].kind=='ai')return aiPay(p,amt);await handoff(p);return payUI(amt,payItems(p))}
+async function blocked(v,a,name){let who=v,blk=false;
+while(true){const H=G.p[who].hand;const j=H.find(c=>c.a=='jsn');if(!j)return blk;
+const i=await ask(who,blk?nm(who==v?a:v)+' played Just Say No. Counter with yours?':nm(a)+' played '+name+' against you. Use Just Say No?',[{l:'Yes, Just Say No',s:1},{l:'No'}]);if(i!=0)return blk;
+H.splice(H.indexOf(j),1);G.disc.push(j);blk=!blk;log(who,'played Just Say No');await sleep(500);who=who==v?a:v}}
+async function collect(f,t,amt,name){log(t,'charged '+nm(f)+' $'+amt+'M ('+name+')');if(await blocked(f,t,name))return;
+const F=G.p[f];if(!F.bank.length&&!F.sets.length){log(f,'has nothing to pay with');return}
+const sel=await pickPay(f,amt);transfer(f,t,sel);log(f,'paid '+sel.map(lab).join(', '));await sleep(400)}
+const freeProps=p=>G.p[p].sets.filter(s=>!full(s)).flatMap(s=>s.cards);
+async function pickOpp(p){const o=ops(p);if(o.length==1)return o[0];const i=await ask(p,'Choose a player',o.map(q=>({l:nm(q),s:wealth(q)})));return i<0?null:o[i]}
+async function doAct(p,c,mode){
+const P=G.p[p],H=P.hand;
+const out=()=>H.splice(H.indexOf(c),1),fin=()=>G.disc.push(c);
+const prog=k=>P.sets.filter(s=>s.c==k&&!full(s)).reduce((a,s)=>a+s.cards.length,0)*10;
+if(mode=='bank'){out();P.bank.push(c);log(p,'banked '+lab(c)+' ($'+c.v+'M)');return true}
+if(c.t=='p'){out();addProp(p,c,c.c);log(p,'played '+lab(c)+' property');return true}
+if(c.t=='w'){const op=c.cs.map(k=>({l:C[k][0],v:k,s:prog(k)+C[k][2]}));const i=await ask(p,'Play wild card as…',op);if(i<0)return false;out();addProp(p,c,op[i].v);log(p,'played a wild card as '+C[op[i].v][0]);return true}
+const a=c.a;
+if(a=='go'){out();fin();draw(p,2);log(p,'played Pass Go');return true}
+if(a=='bd'){out();fin();log(p,'played It’s My Birthday');for(const q of ops(p))await collect(q,p,2,c.n);return true}
+if(a=='debt'){const q=await pickOpp(p);if(q==null)return false;out();fin();await collect(q,p,5,c.n);return true}
+if(a=='sly'){const t=ops(p).flatMap(q=>freeProps(q).map(x=>({x,q})));if(!t.length)return false;const op=t.map(({x,q})=>({l:lab(x)+' ('+C[x.c][0]+') $'+x.v+'M, from '+nm(q),v:x,q,s:prog(x.c)+x.v}));const i=await ask(p,'Steal which property?',op);if(i<0)return false;out();fin();const x=op[i].v,q=op[i].q;log(p,'played Sly Deal on '+nm(q));if(!await blocked(q,p,c.n)){strip(q,x);addProp(p,x,x.c)}return true}
+if(a=='fd'){const mine=freeProps(p),th=ops(p).flatMap(q=>freeProps(q).map(x=>({x,q})));if(!mine.length||!th.length)return false;
+const o1=th.map(({x,q})=>({l:lab(x)+' ('+C[x.c][0]+') $'+x.v+'M, from '+nm(q),v:x,q,s:prog(x.c)+x.v}));const i=await ask(p,'Take which property?',o1);if(i<0)return false;
+const o2=mine.map(x=>({l:lab(x)+' ('+C[x.c][0]+') $'+x.v+'M',v:x,s:-x.v}));const j=await ask(p,'Give which property?',o2);if(j<0)return false;
+const x=o1[i].v,y=o2[j].v,q=o1[i].q;if(P.kind=='ai'&&x.v<y.v&&prog(x.c)<=prog(y.c))return false;
+out();fin();log(p,'played Forced Deal on '+nm(q));if(!await blocked(q,p,c.n)){strip(q,x);strip(p,y);addProp(p,x,x.c);addProp(q,y,y.c)}return true}
+if(a=='brk'){const t=ops(p).flatMap(q=>G.p[q].sets.filter(full).map(s=>({s,q})));if(!t.length)return false;const op=t.map(({s,q})=>({l:C[s.c][0]+' set (rent $'+rentOf(s)+'M), from '+nm(q),v:s,q,s:rentOf(s)}));const i=await ask(p,'Steal which complete set?',op);if(i<0)return false;out();fin();const s=op[i].v,q=op[i].q;log(p,'played Deal Breaker on '+nm(q)+'’s '+C[s.c][0]+' set');if(!await blocked(q,p,c.n)){G.p[q].sets.splice(G.p[q].sets.indexOf(s),1);P.sets.push(s)}return true}
+if(a=='house'||a=='hotel'){const hs=s=>s.b.some(b=>b.a=='house'),ht=s=>s.b.some(b=>b.a=='hotel');
+const t=P.sets.filter(s=>full(s)&&s.c!='rr'&&s.c!='ut'&&(a=='house'?!hs(s):hs(s)&&!ht(s)));if(!t.length)return false;
+const op=t.map(s=>({l:C[s.c][0]+' set',v:s,s:rentOf(s)}));const i=await ask(p,'Add '+c.n+' to…',op);if(i<0)return false;out();op[i].v.b.push(c);log(p,'added a '+c.n+' to the '+C[op[i].v.c][0]+' set');return true}
+if(c.t=='r'){const t=P.sets.filter(s=>c.cs.includes(s.c));if(!t.length)return false;
+const op=t.map(s=>({l:C[s.c][0]+' set: $'+rentOf(s)+'M',v:s,s:rentOf(s)}));const i=await ask(p,'Charge rent on…',op);if(i<0)return false;
+let tg=ops(p);if(c.cs.length>2){const q=await pickOpp(p);if(q==null)return false;tg=[q]}
+let amt=rentOf(op[i].v);out();fin();const d=H.find(x=>x.a=='dbl');
+if(d&&G.plays<=1){const k=await ask(p,'Use Double the Rent?',[{l:'Yes, charge $'+amt*2+'M',s:1},{l:'No'}]);if(k==0){H.splice(H.indexOf(d),1);G.disc.push(d);G.plays++;amt*=2}}
+for(const q of tg)await collect(q,p,amt,'Rent');return true}
+return false}
+function cands(p){const H=G.p[p].hand,g=a=>H.filter(c=>c.a==a);
+return[...g('go'),...g('brk'),...H.filter(c=>c.t=='p'),...H.filter(c=>c.t=='w'),...g('hotel'),...g('house'),...H.filter(c=>c.t=='r'),...g('debt'),...g('bd'),...g('sly'),...g('fd'),...H.filter(c=>c.t=='m')]}
+async function aiTurn(id,p){G.plays=0;const H=G.p[p].hand;draw(p,H.length?2:5);render();await sleep(700);
+while(G.plays<3){let done=false;for(const c of cands(p)){if(await doAct(p,c,c.t=='m'?'bank':'play')){done=true;break}}
+if(id!=gid)return true;if(!done)break;G.plays++;if(check())return true;await sleep(900)}
+while(H.length>7){H.sort((a,b)=>a.v-b.v);G.disc.push(H.shift());log(p,'discarded a card')}render();return false}
+async function getAction(p){await handoff(p);return new Promise(r=>pending=r)}
+async function humanTurn(id,p){G.plays=0;const P=G.p[p];draw(p,P.hand.length?2:5);render();
+while(true){const a=await getAction(p);pending=null;if(id!=gid)return true;if(P.kind=='ai')break;
+if(a.k=='e')break;
+if(a.k=='w'){const c=a.c;if(!c)continue;const op=c.cs.filter(k=>k!=c.c).map(k=>({l:C[k][0],v:k}));const i=await ask(p,'Move this wild card to…',op);if(i<0)continue;strip(p,c);addProp(p,c,op[i].v);log(p,'moved a wild card to '+C[op[i].v][0]);if(check())return true;continue}
+const c=a.c;if(!c||!P.hand.includes(c))continue;if(G.plays>=3){log(p,'has no plays left this turn');continue}
+let ok;if(c.t=='m')ok=await doAct(p,c,'bank');else if(c.t=='p'||c.t=='w')ok=await doAct(p,c,'play');
+else{const pl=c.a!='jsn'&&c.a!='dbl';const op=[...(pl?[{l:c.t=='r'?'Charge rent':'Play '+c.n,v:'play'}]:[]),{l:'Bank it ($'+c.v+'M)',v:'bank'}];const i=await ask(p,lab(c),op);if(i<0)continue;ok=await doAct(p,c,op[i].v);if(!ok)log(p,'cannot play '+lab(c)+' right now')}
+if(id!=gid)return true;if(ok){G.plays++;if(check())return true}render()}
+while(P.hand.length>7){const H=P.hand;const i=await ask(p,'Discard down to 7 cards',H.map(c=>({l:lab(c)+' $'+c.v+'M',s:-c.v})));if(i<0)continue;G.disc.push(H.splice(i,1)[0]);render()}
+return false}
+const bg=c=>{if(c.t=='p')return C[c.c][1];if(c.t=='w'||c.t=='r'){const k=c.cs.length>2?['#d62828','#f5d90a','#1f9d55','#1b4fa8']:c.cs.map(x=>C[x][1]);return'linear-gradient(135deg,'+k.map((x,i)=>x+' '+(i*100/k.length|0)+'%,'+x+' '+((i+1)*100/k.length|0)+'%').join(',')+')'}return c.t=='m'?'#7cc48a':'#d9cfb4'};
+const el=(c,at='')=>'<div class="cd" '+at+'><i style="background:'+bg(c)+'"></i><b>'+lab(c)+'</b><u>$'+c.v+'M</u></div>';
+function area(p){const P=G.p[p];const bv=P.bank.reduce((a,c)=>a+c.v,0);const mine=p==ME;
+return'<h4>'+esc(P.name)+(mine?' (you)':'')+(P.kind=='ai'?' (computer)':'')+(G.turn==p?' ◀ turn':'')+': '+(mine?'':P.hand.length+' cards in hand, ')+'bank $'+bv+'M ('+P.bank.length+' cards)</h4><div class="row">'+(P.sets.length?P.sets.map(s=>'<div class="set"><small>'+C[s.c][0]+' '+s.cards.length+'/'+sz(s.c)+', rent $'+rentOf(s)+'M'+(full(s)?' (complete)':'')+s.b.map(b=>b.a=='house'?' 🏠':' 🏨').join('')+'</small><div class="row">'+s.cards.map(c=>el(c,mine&&c.t=='w'?'data-w="'+c.id+'"':'')).join('')+'</div></div>').join(''):'<small>No properties yet</small>')+'</div>'}
+function render(){if(!G||!inGame)return;
+$('#opp').innerHTML=G.p.map((_,i)=>i).filter(i=>i!=ME).map(area).join('');$('#me').innerHTML=area(ME);
+$('#hand').innerHTML=(hide?G.p[ME].hand.map(()=>'<div class="cd"><i style="background:#567"></i><b>Hidden</b></div>'):G.p[ME].hand.map((c,i)=>el(c,'data-h="'+i+'"'))).join('');
+$('#log').innerHTML=G.log.slice(-40).map(x=>'<div>'+esc(x)+'</div>').join('');$('#log').scrollTop=1e5;
+$('#info').textContent='Deck '+G.deck.length+', plays '+G.plays+'/3';
+if(G.win!=null)showWin()}
+function act(a){pending&&pending(a)}
+$('#hand').onclick=e=>{const d=e.target.closest('[data-h]');if(d)act({k:'h',c:G.p[ME].hand[+d.dataset.h]})};
+$('#me').onclick=e=>{const d=e.target.closest('[data-w]');if(d)act({k:'w',c:G.p[ME].sets.flatMap(s=>s.cards).find(x=>x.id==+d.dataset.w)})};
+$('#end').onclick=()=>act({k:'e'});
+async function run(id){let t=0;while(true){G.turn=t;const k=G.p[t].kind;if(await(k=='ai'?aiTurn:humanTurn)(id,t)||id!=gid)return;if(multi&&k=='hot'){hide=true;render()}t=(t+1)%G.p.length}}
+const mkP=(name,kind)=>({name,kind,hand:[],bank:[],sets:[]});
+function start(ps,m){gid++;over=false;pending=null;inGame=true;multi=m;hide=m;ME=0;$('#m').hidden=true;ALL.forEach(c=>{if(c.t=='w')c.c=c.cs[0]});
+G={p:ps,deck:shuf(ALL.slice()),disc:[],plays:0,turn:0,log:['Game on. First to 3 complete sets of different colors wins.'],win:null};
+G.p.forEach((_,i)=>draw(i,5));render();run(gid)}
+function names(){const n=+$('#nh').value,old=[...document.querySelectorAll('.pn')].map(x=>x.value);
+$('#names').innerHTML=Array.from({length:n},(_,i)=>'<input class="pn" maxlength="16" placeholder="Player '+(i+1)+' name" value="'+esc(old[i]||'')+'">').join('')}
+function menu(){gid++;inGame=false;over=false;pending=null;
+box('Monopoly Deal','<label>Human players <select id="nh">'+[1,2,3,4,5].map(n=>'<option'+(n==2?' selected':'')+'>'+n+'</option>').join('')+'</select></label><div id="names" class="row"></div><label>Computer players <select id="nc">'+[0,1,2,3,4].map(n=>'<option>'+n+'</option>').join('')+'</select></label><small id="er"></small><button id="go" class="p">Start game</button><small>With more than one human, the screen hides your cards between turns. When asked, pass the device to the named player.</small>');
+$('#nh').onchange=names;names();
+$('#go').onclick=()=>{const h=[...document.querySelectorAll('.pn')].map((x,i)=>x.value.trim()||'Player '+(i+1)),c=+$('#nc').value;
+if(h.length+c<2||h.length+c>5){$('#er').textContent='Choose 2 to 5 players in total.';return}
+start([...h.map(n=>mkP(n,'hot')),...Array.from({length:c},(_,i)=>mkP(c>1?'Computer '+(i+1):'Computer','ai'))],h.length>1)}}
+menu();
+</script></body></html>
